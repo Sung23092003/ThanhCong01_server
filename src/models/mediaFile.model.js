@@ -10,7 +10,7 @@ const MediaFile = sequelize.define(
       primaryKey: true,
     },
     file_key: {
-      type: DataTypes.STRING(1000),
+      type: DataTypes.STRING(700),
       allowNull: false,
       unique: true,
     },

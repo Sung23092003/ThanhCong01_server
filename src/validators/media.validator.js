@@ -16,7 +16,7 @@ export const presignUploadSchema = z
 
 export const confirmUploadSchema = z
   .object({
-    file_key: z.string().min(1).max(1000),
+    file_key: z.string().min(1).max(700),
     name: nameValue,
   })
   .passthrough();
@@ -59,7 +59,7 @@ export const deleteFolderSchema = z
 
 export const deleteFileSchema = z
   .object({
-    file_key: z.string().min(1).max(1000),
+    file_key: z.string().min(1).max(700),
   })
   .passthrough();
 
