@@ -78,19 +78,13 @@ const toBoolean = (value) => {
 
 const buildShareUrl = (invitationSlug, listSlug) => {
   if (!invitationSlug || !listSlug) return '';
+  const path = `/${encodeURIComponent(invitationSlug)}/${encodeURIComponent(listSlug)}`;
   try {
     const base = new URL(env.frontendUrl || 'http://localhost:3000');
-    const hostname = base.hostname.toLowerCase();
-    const isLocal =
-      hostname.includes('localhost') ||
-      hostname.includes('127.0.0.1') ||
-      hostname.endsWith('.local');
-    const host = isLocal
-      ? `${invitationSlug}.${hostname}`
-      : `${invitationSlug}.${hostname}`;
-    return `${base.protocol}//${host}${base.port ? `:${base.port}` : ''}/${listSlug}`;
+    const hostname = base.hostname.toLowerCase().replace(/\.$/, '');
+    return `${base.protocol}//${hostname}${base.port ? `:${base.port}` : ''}${path}`;
   } catch (_) {
-    return `/${listSlug}`;
+    return path;
   }
 };
 
@@ -106,7 +100,7 @@ const serializeGuestList = (row, invitation = null) => {
     invitation_slug: invSlug,
     name: row.name,
     slug: row.slug,
-    share_path: `/${row.slug}`,
+    share_path: invSlug ? `/${invSlug}/${row.slug}` : `/${row.slug}`,
     share_url: buildShareUrl(invSlug, row.slug),
     status,
     created_at: row.created_at,
