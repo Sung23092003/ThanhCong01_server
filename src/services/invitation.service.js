@@ -1130,6 +1130,40 @@ export const getPublicInvitation = async (identifier, query = {}, actor = null) 
   };
 };
 
+// Lightweight payload for server-side Open Graph generation (Cloudflare
+// Worker `thanhcong01`): only the fields needed for og:title /
+// og:description / og:image, without html_content or wish/rsvp
+// collections. Access rules mirror getPublicInvitation: anonymous
+// callers can only resolve published invitations. No schema change —
+// reuses thumbnail_url (falling back to the template thumbnail, same
+// rule as serializeInvitation).
+export const getInvitationOg = async (identifier, actor = null) => {
+  const invitation = await findInvitationByIdentifier(identifier);
+
+  if (!canAccessInvitation(invitation, actor)) {
+    throw notFound('invitation.not.found');
+  }
+
+  const plain = invitation.get ? invitation.get({ plain: true }) : invitation;
+  const template = plain?.template || null;
+
+  return {
+    title: plain.title,
+    slug: plain.slug,
+    description: plain.description ?? null,
+    meta_description: plain.meta_description ?? null,
+    thumbnail_url: plain.thumbnail_url || template?.thumbnail_url || null,
+    template_thumbnail: template?.thumbnail_url || null,
+    groom_name: plain.groom_name ?? null,
+    bride_name: plain.bride_name ?? null,
+    event_date: plain.event_date ?? null,
+    event_time: plain.event_time ?? null,
+    event_location: plain.event_location ?? null,
+    event_address: plain.event_address ?? null,
+    status: plain.status,
+  };
+};
+
 const buildLockResponse = (invitation, actor) => {
   const active = isLockActive(invitation);
   const owner = active ? lockOwnerPayload(invitation) : null;
@@ -1213,6 +1247,7 @@ export default {
   restoreInvitationVersion,
   duplicateInvitation,
   getPublicInvitation,
+  getInvitationOg,
   checkInvitationLock,
   acquireInvitationLock,
   refreshInvitationLock,

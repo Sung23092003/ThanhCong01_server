@@ -146,6 +146,26 @@ export const getPublicInvitation = async (req, res) => {
   });
 };
 
+// Lightweight OG payload for the Cloudflare Worker: GET ?slug=... (or uuid/id).
+export const getInvitationOg = async (req, res) => {
+  const identifier =
+    req.query.slug
+    ?? req.query.uuid
+    ?? req.query.id
+    ?? req.params.slug
+    ?? req.params.id;
+
+  const og = await invitationService.getInvitationOg(identifier, req.user);
+
+  return res.status(200).json({
+    code: 200,
+    status: true,
+    msg: 'Lấy thông tin Open Graph thành công',
+    data: og,
+    og,
+  });
+};
+
 export const checkInvitationLock = async (req, res) => {
   const result = await invitationService.checkInvitationLock(
     resolveLockIdentifier(req),
@@ -248,6 +268,7 @@ export default {
   deleteInvitation,
   duplicateInvitation,
   getPublicInvitation,
+  getInvitationOg,
   checkInvitationLock,
   acquireInvitationLock,
   refreshInvitationLock,

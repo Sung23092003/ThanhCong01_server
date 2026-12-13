@@ -9,7 +9,7 @@ router.get('/', (req, res) => {
   res.json({
     code: 200,
     status: true,
-    msg: 'hiweb.wedding.api',
+    msg: 'nhathieponline.wedding.api',
     version: '1.0.0',
     timestamp: new Date().toISOString(),
   });

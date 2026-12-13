@@ -1,4 +1,4 @@
-// Copy toàn bộ dữ liệu từ SQLite (server/data/hiweb.sqlite) sang MySQL.
+// Copy toàn bộ dữ liệu từ SQLite (server/data/nhathieponline.sqlite) sang MySQL.
 // Chạy sau khi .env đã trỏ DB_DIALECT=mysql:
 //   node src/scripts/migrate-sqlite-to-mysql.js
 // Script tự tạo schema (sequelize.sync) nếu chưa có, xóa dữ liệu cũ trong

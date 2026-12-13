@@ -16,8 +16,8 @@ export const signAccessToken = (user, roleSlugs = []) =>
     env.jwt.secret,
     {
       expiresIn: env.jwt.expiresIn,
-      issuer: 'hiweb-wedding',
-      audience: 'hiweb-wedding-client',
+      issuer: 'nhathieponline-wedding',
+      audience: 'nhathieponline-wedding-client',
     },
   );
 
@@ -32,21 +32,21 @@ export const signRefreshToken = (user, jti = null) =>
     env.jwt.refreshSecret,
     {
       expiresIn: env.jwt.refreshExpiresIn,
-      issuer: 'hiweb-wedding',
-      audience: 'hiweb-wedding-client',
+      issuer: 'nhathieponline-wedding',
+      audience: 'nhathieponline-wedding-client',
     },
   );
 
 export const verifyAccessToken = (token) =>
   jwt.verify(token, env.jwt.secret, {
-    issuer: 'hiweb-wedding',
-    audience: 'hiweb-wedding-client',
+    issuer: 'nhathieponline-wedding',
+    audience: 'nhathieponline-wedding-client',
   });
 
 export const verifyRefreshToken = (token) =>
   jwt.verify(token, env.jwt.refreshSecret, {
-    issuer: 'hiweb-wedding',
-    audience: 'hiweb-wedding-client',
+    issuer: 'nhathieponline-wedding',
+    audience: 'nhathieponline-wedding-client',
   });
 
 export const hashToken = (token) => sha256(token);

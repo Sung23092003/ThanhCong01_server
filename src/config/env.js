@@ -27,7 +27,7 @@ const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
   isProduction,
   port: toInt(process.env.PORT, 4000),
-  appName: process.env.APP_NAME || 'Hiweb Wedding API',
+  appName: process.env.APP_NAME || 'Nhà Thiệp Online API',
   appUrl: process.env.APP_URL || `http://localhost:${toInt(process.env.PORT, 4000)}`,
   frontendUrl: process.env.FRONTEND_URL || 'http://localhost:5173',
   bodyLimit: process.env.BODY_LIMIT || '10mb',
@@ -38,10 +38,10 @@ const env = {
 
   db: {
     dialect: process.env.DB_DIALECT || 'sqlite',
-    storage: process.env.DB_STORAGE || './data/hiweb.sqlite',
+    storage: process.env.DB_STORAGE || './data/nhathieponline.sqlite',
     host: process.env.DB_HOST || '127.0.0.1',
     port: toInt(process.env.DB_PORT, 3306),
-    name: process.env.DB_NAME || 'hiweb_wedding',
+    name: process.env.DB_NAME || 'nhathieponline_wedding',
     user: process.env.DB_USER || 'root',
     password: process.env.DB_PASSWORD || '',
     logging: toBool(process.env.DB_LOGGING, false),
@@ -87,8 +87,8 @@ const env = {
     bankCode: process.env.BANK_CODE || 'VCB',
     bankName: process.env.BANK_NAME || 'Vietcombank',
     accountNumber: process.env.BANK_ACCOUNT_NUMBER || '0123456789',
-    accountName: process.env.BANK_ACCOUNT_NAME || 'HIWEB WEDDING',
-    transferPrefix: process.env.BANK_TRANSFER_PREFIX || 'HIWEB',
+    accountName: process.env.BANK_ACCOUNT_NAME || 'NHÀ THIỆP ONLINE',
+    transferPrefix: process.env.BANK_TRANSFER_PREFIX || 'NHATHIEPONLINE',
   },
 
   seed: {

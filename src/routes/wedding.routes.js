@@ -168,6 +168,14 @@ router.get(
   asyncHandler(invitationController.getPublicInvitation),
 );
 
+// Lightweight OG endpoint for the Cloudflare Worker (no html_content):
+// /api/v1/wedding/invitation-og?slug=...
+router.get(
+  '/invitation-og',
+  optionalAuth,
+  asyncHandler(invitationController.getInvitationOg),
+);
+
 router.get(
   '/invitations',
   optionalAuth,

@@ -215,3 +215,51 @@ test('invitation lifecycle: create from template, edit, publish, public view, lo
   assert.equal(afterDelete.status, 200);
   assert.equal(afterDelete.body.data.length, 0);
 });
+
+test('invitation-og: lightweight public OG payload, drafts hidden from anonymous', async () => {
+  const token = await loginAdmin();
+
+  const templateList = await request(app)
+    .get('/api/v1/wedding/templates?limit=10')
+    .set('Authorization', token);
+  const template = templateList.body.data[0];
+
+  const slug = uniqueSlug('thiep-og-test');
+  const created = await request(app)
+    .post('/api/v1/wedding/invitations')
+    .set('Authorization', token)
+    .send({
+      template_id: template.id,
+      title: 'Thiệp OG thử nghiệm',
+      slug,
+      status: 'published',
+      description: 'Mô tả thiệp OG',
+      thumbnail_url: 'https://api.nhathieponline.com/uploads/wedding/og-cover.png',
+    });
+  assert.equal(created.status, 201);
+
+  // Anonymous: published invitation resolves with OG fields only.
+  const og = await request(app).get(`/api/v1/wedding/invitation-og?slug=${encodeURIComponent(slug)}`);
+  assert.equal(og.status, 200);
+  assert.equal(og.body.status, true);
+  assert.equal(og.body.data.slug, slug);
+  assert.equal(og.body.data.title, 'Thiệp OG thử nghiệm');
+  assert.equal(og.body.data.description, 'Mô tả thiệp OG');
+  assert.equal(og.body.data.thumbnail_url, 'https://api.nhathieponline.com/uploads/wedding/og-cover.png');
+  assert.equal(og.body.data.html_content, undefined);
+  assert.equal(og.body.data.wishes, undefined);
+
+  // Anonymous: draft invitation must not leak OG data.
+  const draftSlug = uniqueSlug('thiep-og-draft');
+  const draft = await request(app)
+    .post('/api/v1/wedding/invitations')
+    .set('Authorization', token)
+    .send({ template_id: template.id, title: 'Thiệp nháp OG', slug: draftSlug, status: 'draft' });
+  assert.equal(draft.status, 201);
+
+  const draftOg = await request(app).get(`/api/v1/wedding/invitation-og?slug=${encodeURIComponent(draftSlug)}`);
+  assert.equal(draftOg.status, 404);
+
+  const missingOg = await request(app).get('/api/v1/wedding/invitation-og?slug=khong-ton-tai-og-12345');
+  assert.equal(missingOg.status, 404);
+});

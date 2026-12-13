@@ -1,4 +1,4 @@
-# Hiweb Wedding — Backend (Node.js)
+# Nhà Thiệp Online Wedding — Backend (Node.js)
 
 Backend được viết lại bằng **Node.js + Express + Sequelize**, bám sát hợp đồng API mà frontend hiện tại đang gọi. Hiện đã bao phủ **users/auth**, **danh mục & template**, **thiệp mời**, **RSVP/wishes**, **khách mời**, **đơn hàng/thanh toán/ví/hóa đơn**, **trang chủ hệ thống/đại lý** và **upload file local**.
 
@@ -46,7 +46,7 @@ Sửa `.env`:
 DB_DIALECT=mysql
 DB_HOST=127.0.0.1
 DB_PORT=3306
-DB_NAME=hiweb_wedding
+DB_NAME=nhathieponline_wedding
 DB_USER=root
 DB_PASSWORD=your_password
 DB_AUTO_SYNC=true
@@ -845,7 +845,7 @@ Tạo payment `wallet_deposit` trạng thái `pending`, trả thông tin chuyể
 ```json
 {
   "order_code": "ORD20261107XXXXXXXX",
-  "company_name": "Công ty Hiweb",
+  "company_name": "Công ty Nhà Thiệp Online",
   "tax_code": "0101234567",
   "address": "Hà Nội",
   "email": "billing@hiweb.vn",
@@ -864,8 +864,8 @@ PAYMENT_AUTO_CONFIRM=false
 BANK_CODE=VCB
 BANK_NAME=Vietcombank
 BANK_ACCOUNT_NUMBER=0123456789
-BANK_ACCOUNT_NAME=HIWEB WEDDING
-BANK_TRANSFER_PREFIX=HIWEB
+BANK_ACCOUNT_NAME=NHÀ THIỆP ONLINE
+BANK_TRANSFER_PREFIX=NHATHIEPONLINE
 ```
 
 Các bảng liên quan: `orders`, `payments`, `wallet_transactions`, `invoice_profiles`, `invoices`. Tất cả đều có `uuid`, index theo user/trạng thái/thời gian và foreign key; số tiền dùng `DECIMAL(18,2)`, mặc định `VND`.

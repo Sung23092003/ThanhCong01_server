@@ -1,5 +1,5 @@
 -- ============================================================
--- Hiweb Wedding - Users domain schema (MySQL 8 / MariaDB)
+-- Nhà Thiệp Online Wedding - Users domain schema (MySQL 8 / MariaDB)
 -- Có thể dùng trực tiếp thay cho sequelize.sync()
 -- ============================================================
 

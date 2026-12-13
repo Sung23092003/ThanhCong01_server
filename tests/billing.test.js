@@ -18,8 +18,8 @@ process.env.FIRST_USER_IS_ADMIN = 'true';
 process.env.BANK_CODE = 'VCB';
 process.env.BANK_NAME = 'Vietcombank';
 process.env.BANK_ACCOUNT_NUMBER = '0123456789';
-process.env.BANK_ACCOUNT_NAME = 'HIWEB WEDDING';
-process.env.BANK_TRANSFER_PREFIX = 'HIWEB';
+process.env.BANK_ACCOUNT_NAME = 'NHÀ THIỆP ONLINE';
+process.env.BANK_TRANSFER_PREFIX = 'NHÀ THIỆP ONLINE';
 
 const { default: sequelize } = await import('../src/config/database.js');
 await import('../src/models/index.js');
@@ -214,7 +214,7 @@ test('wallet deposit, orders, payments and invoices work end-to-end', async () =
     .set('Authorization', token)
     .send({
       order_code: secondOrderCode,
-      company_name: 'Công ty Hiweb',
+      company_name: 'Công ty Nhà Thiệp Online',
       tax_code: '0101234567',
       address: 'Hà Nội',
       email: 'billing@hiweb.vn',
@@ -224,7 +224,7 @@ test('wallet deposit, orders, payments and invoices work end-to-end', async () =
   assert.equal(invoice.status, 201);
   assert.equal(invoice.body.invoice.amount, 50000);
   assert.equal(invoice.body.invoice.status, 'paid');
-  assert.equal(invoice.body.profile.company_name, 'Công ty Hiweb');
+  assert.equal(invoice.body.profile.company_name, 'Công ty Nhà Thiệp Online');
   assert.equal(invoice.body.profile.is_default, true);
 
   const profiles = await request(app)
