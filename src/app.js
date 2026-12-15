@@ -120,6 +120,12 @@ app.use(
 
 fs.mkdirSync(env.uploads.absoluteDir, { recursive: true });
 
+// SePay webhook phải đọc raw body để verify HMAC — mount trước express.json.
+app.use(
+  '/api/v1/payments/sepay/webhook',
+  express.raw({ type: 'application/json', limit: env.bodyLimit }),
+);
+
 app.use(express.json({ limit: env.bodyLimit }));
 app.use(express.urlencoded({ extended: true, limit: env.bodyLimit }));
 app.use(cookieParser());

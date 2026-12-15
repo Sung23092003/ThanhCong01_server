@@ -17,6 +17,20 @@ process.env.ADMIN_USER_NAME = 'admin';
 process.env.ADMIN_PASSWORD = 'Admin@123456';
 process.env.FIRST_USER_IS_ADMIN = 'true';
 process.env.UPLOADS_DIR = './uploads-test';
+// Test này kiểm tra LOCAL storage: xóa trắng R2_* để dotenv không nạp
+// key thật từ server/.env của máy dev (gán '' thay vì delete để dotenv
+// không ghi đè).
+for (const key of [
+  'R2_ACCOUNT_ID',
+  'R2_ACCESS_KEY_ID',
+  'R2_SECRET_ACCESS_KEY',
+  'R2_BUCKET_NAME',
+  'R2_ENDPOINT',
+  'R2_PUBLIC_URL',
+  'R2_REGION',
+]) {
+  process.env[key] = '';
+}
 
 const { default: sequelize } = await import('../src/config/database.js');
 await import('../src/models/index.js');

@@ -144,6 +144,32 @@ const env = {
     accountNumber: process.env.BANK_ACCOUNT_NUMBER || '0123456789',
     accountName: process.env.BANK_ACCOUNT_NAME || 'NHÀ THIỆP ONLINE',
     transferPrefix: process.env.BANK_TRANSFER_PREFIX || 'NHATHIEPONLINE',
+    sepay: {
+      webhookSecret: process.env.SEPAY_WEBHOOK_SECRET || '',
+      bankCode: (
+        process.env.SEPAY_BANK_CODE ||
+        process.env.BANK_CODE ||
+        'ICB'
+      ).trim() || 'ICB',
+      bankName: (
+        process.env.SEPAY_BANK_NAME ||
+        process.env.BANK_NAME ||
+        'VietinBank'
+      ).trim() || 'VietinBank',
+      bankAccount: (
+        process.env.SEPAY_BANK_ACCOUNT ||
+        process.env.BANK_ACCOUNT_NUMBER ||
+        ''
+      ).trim(),
+      accountName:
+        process.env.SEPAY_ACCOUNT_NAME || process.env.BANK_ACCOUNT_NAME || '',
+      paymentPrefix:
+        (process.env.SEPAY_PAYMENT_PREFIX || 'DH').trim().toUpperCase() || 'DH',
+      timestampToleranceSeconds: toInt(
+        process.env.SEPAY_TIMESTAMP_TOLERANCE_SECONDS,
+        300,
+      ),
+    },
   },
 
   seed: {

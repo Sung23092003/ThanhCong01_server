@@ -78,6 +78,7 @@ export const payWithBank = async (req, res) => {
     order: result.order,
     payment: result.payment,
     bank: result.bank,
+    vietqr_url: result.bank?.vietqr_url || null,
   });
 };
 
@@ -100,6 +101,11 @@ export const paymentStatus = async (req, res) => {
     order: result.order,
     payment: result.payment,
     payments: result.payments,
+    bank: result.bank,
+    vietqr_url: result.vietqr_url,
+    transfer_content: result.transfer_content,
+    amount: result.amount,
+    order_code: result.order_code,
     status: result.status,
     payment_status: result.payment_status,
     paid: result.paid,
@@ -115,6 +121,44 @@ export const confirmPayment = async (req, res) => {
     order: result.order,
     wallet: result.wallet,
     transaction: result.transaction,
+  });
+};
+
+// SePay webhook: POST /api/v1/payments/sepay/webhook (không auth user,
+// xác thực bằng HMAC-SHA256 trên raw body — xem app.js mount express.raw).
+export const sepayWebhook = async (req, res) => {
+  const rawBody = Buffer.isBuffer(req.body)
+    ? req.body
+    : Buffer.from(String(req.rawBody || ''), 'utf8');
+
+  const verification = billingService.verifySePayWebhookSignature({
+    rawBody,
+    signature: req.headers['x-sepay-signature'],
+    timestamp: req.headers['x-sepay-timestamp'],
+  });
+
+  if (!verification.valid) {
+    const status = verification.reason === 'secret_not_configured' ? 503 : 401;
+    return res.status(status).json({
+      success: false,
+      message: verification.reason,
+    });
+  }
+
+  let payload;
+  try {
+    payload = JSON.parse(rawBody.toString('utf8'));
+  } catch {
+    return res.status(400).json({ success: false, message: 'invalid_json' });
+  }
+
+  const result = await billingService.handleSePayWebhook(payload);
+
+  return res.status(200).json({
+    success: true,
+    processed: result.processed,
+    reason: result.reason,
+    order_code: result.order_code || null,
   });
 };
 
@@ -211,6 +255,7 @@ export default {
   listPayments,
   paymentStatus,
   confirmPayment,
+  sepayWebhook,
   depositWallet,
   getWallet,
   listWalletTransactions,

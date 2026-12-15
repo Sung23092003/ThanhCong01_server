@@ -27,6 +27,12 @@ router.get('/getOrder', authenticate, asyncHandler(billingController.getOrder));
 router.get('/orders/:id', authenticate, asyncHandler(billingController.getOrder));
 
 // ── Payments ────────────────────────────────────────────────────────────────
+// SePay webhook: không auth user (xác thực HMAC trong controller),
+// raw body được mount ở app.js trước express.json.
+router.post(
+  '/sepay/webhook',
+  asyncHandler(billingController.sepayWebhook),
+);
 router.post(
   '/payWithWallet',
   authenticate,

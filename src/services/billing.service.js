@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Op, fn, col } from 'sequelize';
 import sequelize from '../config/database.js';
 import env from '../config/env.js';
@@ -413,17 +414,88 @@ const serializeInvoice = (invoice) => {
   };
 };
 
-const getBankInfo = (order = null, amount = 0) => ({
-  bank_code: env.payment.bankCode,
-  bank_name: env.payment.bankName,
-  account_number: env.payment.accountNumber,
-  account_name: env.payment.accountName,
-  amount: Number(amount) || 0,
-  currency: order?.currency || 'VND',
-  transfer_content: order
+const buildVietQrUrl = ({ bankCode, accountNumber, accountName, amount, transferContent } = {}) => {
+  const account = String(accountNumber || '').trim();
+  const money = Number(amount) || 0;
+  if (!account || money <= 0) return null;
+
+  const params = new URLSearchParams({
+    amount: String(Math.round(money)),
+    addInfo: String(transferContent || ''),
+  });
+  if (accountName) params.set('accountName', String(accountName));
+
+  return `https://img.vietqr.io/image/${encodeURIComponent(bankCode || '')}-${encodeURIComponent(account)}-compact2.jpg?${params.toString()}`;
+};
+
+const getBankInfo = (order = null, amount = 0) => {
+  const transferContent = order
     ? `${env.payment.transferPrefix} ${order.order_code}`
-    : `${env.payment.transferPrefix} NAPVI`,
-});
+    : `${env.payment.transferPrefix} NAPVI`;
+  const bankCode = env.payment.sepay.bankCode;
+  const accountNumber = env.payment.sepay.bankAccount;
+  const accountName = env.payment.sepay.accountName;
+  const money = Number(amount) || 0;
+
+  return {
+    bank_code: bankCode,
+    bank_name: env.payment.sepay.bankName,
+    account_number: accountNumber,
+    account_name: accountName,
+    amount: money,
+    currency: order?.currency || 'VND',
+    transfer_content: transferContent,
+    vietqr_url: buildVietQrUrl({
+      bankCode,
+      accountNumber,
+      accountName,
+      amount: money,
+      transferContent,
+    }),
+  };
+};
+
+// Trích các ứng viên order_code từ nội dung chuyển khoản (kể cả khi ngân
+// hàng bỏ dấu cách: "NHATHIEPONLINE DH2026..." -> "NHATHIEPONLINEDH2026...").
+const extractOrderCodeCandidates = (text) => {
+  const raw = String(text || '').toUpperCase();
+  const prefixes = [
+    env.payment.transferPrefix,
+    env.payment.sepay.paymentPrefix,
+  ]
+    .map((value) => String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, ''))
+    .filter(Boolean);
+
+  const candidates = [];
+  const seen = new Set();
+  const push = (value) => {
+    const code = String(value || '').trim();
+    if (code.length < 6 || seen.has(code)) return;
+    seen.add(code);
+    candidates.push(code);
+  };
+
+  for (const token of raw.match(/[A-Z0-9]+/g) || []) {
+    push(token);
+    for (const prefix of prefixes) {
+      if (token.startsWith(prefix) && token.length > prefix.length) {
+        push(token.slice(prefix.length));
+      }
+    }
+  }
+
+  const merged = raw.replace(/[^A-Z0-9]/g, '');
+  if (merged) {
+    push(merged);
+    for (const prefix of prefixes) {
+      if (merged.startsWith(prefix) && merged.length > prefix.length) {
+        push(merged.slice(prefix.length));
+      }
+    }
+  }
+
+  return candidates;
+};
 
 const findTemplate = async (identifier) => {
   const value = normalizeString(identifier, 255);
@@ -585,7 +657,11 @@ export const createOrder = async (payload = {}, actor = null) => {
     payload.description ?? payload.note,
     50000,
   );
-  const orderCode = await generateUniqueCode(Order, 'order_code', 'ORD');
+  const orderCode = await generateUniqueCode(
+    Order,
+    'order_code',
+    env.payment.sepay.paymentPrefix,
+  );
   const now = new Date();
   const expiresAt = new Date(now.getTime() + env.payment.orderExpiresMinutes * 60 * 1000);
   const isFree = totalAmount <= 0;
@@ -820,6 +896,19 @@ export const getPaymentStatus = async (query = {}, actor = null) => {
     if (error?.status !== 404) throw error;
   }
 
+  // Frontend có thể gửi nguyên transfer_content ("PREFIX DH...") thay vì
+  // order_code trần: thử tách token và tra theo mã đầy đủ trong DB.
+  if (!order && identifier) {
+    for (const candidate of extractOrderCodeCandidates(identifier)) {
+      try {
+        order = await findOrder(candidate, actor);
+        break;
+      } catch (error) {
+        if (error?.status !== 404) throw error;
+      }
+    }
+  }
+
   if (!order) {
     const paymentIdentifier = getPaymentIdentifier({}, query) ?? identifier;
     payment = await findPayment(paymentIdentifier, actor);
@@ -841,10 +930,36 @@ export const getPaymentStatus = async (query = {}, actor = null) => {
   const latestPayment = payments[0] || null;
   const status = order?.status || (latestPayment?.status === 'success' ? 'paid' : 'pending');
 
+  const bankAmount =
+    Number(latestPayment?.amount) || Number(order?.total_amount) || 0;
+  const bank = {
+    bank_code: latestPayment?.bank_code || env.payment.sepay.bankCode,
+    bank_name: latestPayment?.bank_name || env.payment.sepay.bankName,
+    account_number: latestPayment?.account_number || env.payment.sepay.bankAccount,
+    account_name: latestPayment?.account_name || env.payment.sepay.accountName,
+    amount: bankAmount,
+    currency: latestPayment?.currency || order?.currency || 'VND',
+    transfer_content:
+      latestPayment?.transfer_content ||
+      (order ? `${env.payment.transferPrefix} ${order.order_code}` : null),
+  };
+  bank.vietqr_url = buildVietQrUrl({
+    bankCode: bank.bank_code,
+    accountNumber: bank.account_number,
+    accountName: bank.account_name,
+    amount: bank.amount,
+    transferContent: bank.transfer_content,
+  });
+
   return {
     order: serializeOrder(order),
     payment: serializePayment(latestPayment),
     payments: payments.map(serializePayment),
+    bank,
+    vietqr_url: bank.vietqr_url,
+    transfer_content: bank.transfer_content,
+    amount: bankAmount,
+    order_code: order?.order_code || latestPayment?.order_code || null,
     status,
     payment_status: order?.payment_status || (latestPayment?.status === 'success' ? 'paid' : 'unpaid'),
     paid: Boolean(order?.payment_status === 'paid' || latestPayment?.status === 'success'),
@@ -1188,6 +1303,210 @@ export const confirmPayment = async (payload = {}, actor = null) => {
     wallet: serializeWallet(result.wallet),
     transaction: serializeWalletTransaction(result.transaction),
   };
+};
+
+// ── SePay webhook ───────────────────────────────────────────────────────────
+// Xác thực theo tài liệu SePay: HMAC-SHA256 của chuỗi "{timestamp}.{raw_body}"
+// bằng SEPAY_WEBHOOK_SECRET, header `X-SePay-Signature: sha256={hex}`.
+// So sánh constant-time, từ chối timestamp lệch quá dung sai (mặc định 5 phút).
+export const verifySePayWebhookSignature = ({
+  rawBody,
+  signature,
+  timestamp,
+  secret = env.payment.sepay.webhookSecret,
+  toleranceSeconds = env.payment.sepay.timestampToleranceSeconds,
+  nowSeconds = Math.floor(Date.now() / 1000),
+} = {}) => {
+  if (!secret) return { valid: false, reason: 'secret_not_configured' };
+
+  const ts = Number.parseInt(String(timestamp ?? ''), 10);
+  if (!Number.isFinite(ts)) return { valid: false, reason: 'timestamp_invalid' };
+  if (Math.abs(nowSeconds - ts) > toleranceSeconds) {
+    return { valid: false, reason: 'timestamp_expired' };
+  }
+
+  const body = Buffer.isBuffer(rawBody)
+    ? rawBody
+    : Buffer.from(String(rawBody ?? ''), 'utf8');
+  const expectedHex = crypto
+    .createHmac('sha256', secret)
+    .update(`${ts}.`)
+    .update(body)
+    .digest('hex');
+  const providedHex = String(signature || '')
+    .trim()
+    .replace(/^sha256=/i, '')
+    .toLowerCase();
+
+  const expectedBuf = Buffer.from(expectedHex, 'utf8');
+  const providedBuf = Buffer.from(providedHex, 'utf8');
+  if (
+    expectedBuf.length !== providedBuf.length ||
+    !crypto.timingSafeEqual(expectedBuf, providedBuf)
+  ) {
+    return { valid: false, reason: 'signature_invalid' };
+  }
+
+  return { valid: true };
+};
+
+const normalizeAccountDigits = (value) => String(value ?? '').replace(/\D/g, '');
+
+const parseSePayTransactionDate = (value) => {
+  const raw = String(value || '').trim();
+  if (!raw) return null;
+  const parsed = new Date(raw.includes('T') ? raw : raw.replace(' ', 'T'));
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+};
+
+// Chỉ xử lý thanh toán đơn hàng (order_payment). Nạp ví (wallet_deposit)
+// không đi qua webhook này: content chứa payment_code PAY... không khớp
+// order_code nào nên bị bỏ qua "order_not_found", ví không bị đụng tới.
+export const handleSePayWebhook = async (payload = {}) => {
+  if (String(payload.transferType || '').toLowerCase() !== 'in') {
+    return { processed: false, reason: 'not_credit' };
+  }
+
+  const expectedAccount = normalizeAccountDigits(env.payment.sepay.bankAccount);
+  if (
+    expectedAccount &&
+    normalizeAccountDigits(payload.accountNumber) !== expectedAccount
+  ) {
+    return { processed: false, reason: 'account_mismatch' };
+  }
+
+  const amount = Number(payload.transferAmount);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return { processed: false, reason: 'invalid_amount' };
+  }
+
+  const transactionRef =
+    normalizeString(payload.referenceCode, 191) ||
+    normalizeString(payload.id, 191) ||
+    null;
+
+  const candidates = [
+    ...extractOrderCodeCandidates(payload.code),
+    ...extractOrderCodeCandidates(payload.content),
+  ];
+
+  let locatedOrder = null;
+  for (const candidate of candidates) {
+    locatedOrder = await Order.findOne({ where: { order_code: candidate } });
+    if (locatedOrder) break;
+  }
+  if (!locatedOrder) return { processed: false, reason: 'order_not_found' };
+
+  return sequelize.transaction(async (transaction) => {
+    const order = await Order.findByPk(locatedOrder.id, {
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    if (!order) return { processed: false, reason: 'order_not_found' };
+
+    if (order.status === 'paid' || order.payment_status === 'paid') {
+      return {
+        processed: false,
+        reason: 'already_paid',
+        duplicate: true,
+        order_code: order.order_code,
+      };
+    }
+    if (['cancelled', 'expired', 'failed', 'refunded'].includes(order.status)) {
+      return { processed: false, reason: 'order_not_payable', order_code: order.order_code };
+    }
+
+    const orderAmount = Number(order.total_amount) || 0;
+    if (amount !== orderAmount) {
+      return { processed: false, reason: 'amount_mismatch', order_code: order.order_code };
+    }
+
+    if (transactionRef) {
+      const existing = await Payment.findOne({
+        where: { transaction_ref: transactionRef, status: 'success' },
+        transaction,
+      });
+      if (existing) {
+        return {
+          processed: false,
+          reason: 'duplicate_transaction',
+          duplicate: true,
+          order_code: order.order_code,
+        };
+      }
+    }
+
+    const sepayMetadata = {
+      sepay: {
+        id: payload.id ?? null,
+        gateway: payload.gateway ?? null,
+        transactionDate: payload.transactionDate ?? null,
+        accountNumber: payload.accountNumber ?? null,
+        code: payload.code ?? null,
+        content: payload.content ?? null,
+        transferType: payload.transferType ?? null,
+        transferAmount: payload.transferAmount ?? null,
+        referenceCode: payload.referenceCode ?? null,
+      },
+    };
+
+    let payment = await Payment.findOne({
+      where: { order_id: order.id, status: 'pending' },
+      order: [['created_at', 'DESC']],
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+
+    if (!payment) {
+      payment = await Payment.create(
+        {
+          payment_code: await generateUniqueCode(Payment, 'payment_code', 'PAY', transaction),
+          payment_type: 'order_payment',
+          order_id: order.id,
+          order_uuid: order.uuid,
+          order_code: order.order_code,
+          user_id: order.user_id,
+          user_uuid: order.user_uuid,
+          method: 'bank',
+          provider: 'sepay',
+          amount,
+          currency: order.currency || 'VND',
+          status: 'pending',
+          transaction_ref: transactionRef,
+          bank_code: env.payment.sepay.bankCode,
+          bank_name: env.payment.sepay.bankName,
+          account_number: normalizeAccountDigits(payload.accountNumber) || env.payment.sepay.bankAccount,
+          account_name: env.payment.sepay.accountName,
+          transfer_content: `${env.payment.transferPrefix} ${order.order_code}`,
+          metadata: serializeJson(sepayMetadata),
+        },
+        { transaction },
+      );
+    } else {
+      await payment.update(
+        {
+          provider: 'sepay',
+          transaction_ref: transactionRef || payment.transaction_ref,
+          metadata: serializeJson(sepayMetadata),
+        },
+        { transaction },
+      );
+    }
+
+    await markOrderPaid(order, payment, transaction);
+
+    const txDate = parseSePayTransactionDate(payload.transactionDate);
+    if (txDate) {
+      await payment.update({ paid_at: txDate }, { transaction });
+    }
+
+    return {
+      processed: true,
+      reason: 'paid',
+      order_code: order.order_code,
+      payment_code: payment.payment_code,
+    };
+  });
 };
 
 export const depositWallet = async (payload = {}, actor = null) => {
@@ -1594,6 +1913,8 @@ export default {
   payWithWallet,
   payWithBank,
   confirmPayment,
+  verifySePayWebhookSignature,
+  handleSePayWebhook,
   depositWallet,
   getWallet,
   listWalletTransactions,
