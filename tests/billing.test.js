@@ -20,6 +20,10 @@ process.env.BANK_NAME = 'Vietcombank';
 process.env.BANK_ACCOUNT_NUMBER = '0123456789';
 process.env.BANK_ACCOUNT_NAME = 'NHÀ THIỆP ONLINE';
 process.env.BANK_TRANSFER_PREFIX = 'NHÀ THIỆP ONLINE';
+// Cố định cấu hình ngân hàng của test này, tránh bị .env thật trên máy dev
+// (SEPAY_BANK_CODE=ICB...) ghi đè qua dotenv.
+process.env.SEPAY_BANK_CODE = 'VCB';
+process.env.SEPAY_BANK_NAME = 'Vietcombank';
 
 const { default: sequelize } = await import('../src/config/database.js');
 await import('../src/models/index.js');

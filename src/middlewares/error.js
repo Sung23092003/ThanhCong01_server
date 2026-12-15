@@ -54,6 +54,7 @@ export const errorHandler = (err, req, res, next) => {
 
   if (error.err !== undefined) body.err = error.err;
   if (error.owner !== undefined) body.owner = error.owner;
+  if (error.slug !== undefined) body.slug = error.slug;
   if (error.details !== undefined) body.errors = error.details;
   if (!isServerError && error.expose === false) {
     body.msg = 'error';

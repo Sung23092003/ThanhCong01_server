@@ -602,10 +602,15 @@ const buildOrderStats = async (clauses) => {
 export const createOrder = async (payload = {}, actor = null) => {
   ensureActor(actor);
 
-  const templateIdentifier = payload.template_id
+  const templateIdentifier =
+    payload.template_id
     ?? payload.templateId
     ?? payload.template_uuid
-    ?? payload.templateUuid;
+    ?? payload.templateUuid
+    // Luồng mua mẫu từ editor publish-gate gửi { item: 'template_purchase', item_id }.
+    ?? ((payload.item === 'template_purchase' || payload.type === 'purchase')
+      ? (payload.item_id ?? payload.itemId)
+      : null);
   const invitationIdentifier = payload.invitation_id
     ?? payload.invitationId
     ?? payload.invitation_uuid

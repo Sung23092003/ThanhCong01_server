@@ -8,6 +8,7 @@ export class AppError extends Error {
     this.err = options.err;
     this.details = options.details;
     this.owner = options.owner;
+    this.slug = options.slug;
     this.expose = options.expose ?? status < 500;
     Error.captureStackTrace?.(this, AppError);
   }

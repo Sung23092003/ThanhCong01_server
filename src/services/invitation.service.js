@@ -4,6 +4,7 @@ import Invitation from '../models/invitation.model.js';
 import InvitationVersion from '../models/invitationVersion.model.js';
 import Template from '../models/template.model.js';
 import User from '../models/user.model.js';
+import Order from '../models/order.model.js';
 import { getInvitationCollections } from './guestInteraction.service.js';
 import {
   AppError,
@@ -97,6 +98,8 @@ const TEMPLATE_INCLUDE = {
     'thumbnail_url',
     'template_type',
     'is_premium',
+    'price',
+    'created_by_uuid',
     'category_id',
   ],
 };
@@ -214,6 +217,55 @@ const ensureWriteAccess = (invitation, actor) => {
   if (!canAccessInvitation(invitation, actor, { write: true })) {
     throw forbidden('forbidden');
   }
+};
+
+// ── Cổng thanh toán mẫu thu phí khi xuất bản ────────────────────────────────
+// Frontend editor chờ đúng msg này (kèm `slug` của template) để mở luồng
+// mua mẫu — xem PURCHASE_TEMPLATE_REQUIRED_ERROR trong useInvitationActions.
+const PURCHASE_TEMPLATE_REQUIRED_MSG =
+  'you.need.to.purchase.the.template.before.publishing.';
+
+const hasPaidTemplateOrder = async (actor, templateId) => {
+  if (!templateId || (!actor?.id && !actor?.uuid)) return false;
+
+  const userClauses = [];
+  if (actor.id) userClauses.push({ user_id: actor.id });
+  if (actor.uuid) userClauses.push({ user_uuid: actor.uuid });
+
+  const order = await Order.findOne({
+    where: {
+      [Op.and]: [
+        { template_id: templateId },
+        { status: { [Op.notIn]: ['refunded', 'cancelled', 'failed'] } },
+        { [Op.or]: [{ status: 'paid' }, { payment_status: 'paid' }] },
+        { [Op.or]: userClauses },
+      ],
+    },
+    attributes: ['id'],
+  });
+  return Boolean(order);
+};
+
+const assertCanPublishPremiumTemplate = async ({ actor, template, invitationIsPremium = false } = {}) => {
+  const tpl = template?.get ? template.get({ plain: true }) : template;
+  const isPremium = tpl ? Boolean(tpl.is_premium) : Boolean(invitationIsPremium);
+  const price = tpl ? Number(tpl.price) || 0 : 0;
+  if (!isPremium || price <= 0) return;
+  if (!actor) return;
+  if (isAdminActor(actor)) return;
+  if (
+    tpl?.created_by_uuid &&
+    actor.uuid &&
+    String(tpl.created_by_uuid) === String(actor.uuid)
+  ) {
+    return;
+  }
+  if (await hasPaidTemplateOrder(actor, tpl.id)) return;
+
+  throw new AppError(PURCHASE_TEMPLATE_REQUIRED_MSG, 402, {
+    msg: PURCHASE_TEMPLATE_REQUIRED_MSG,
+    slug: tpl?.slug || null,
+  });
 };
 
 const ownerDisplayName = (actor) => {
@@ -735,6 +787,16 @@ export const createInvitation = async (payload = {}, actor) => {
   const visibility = normalizeVisibility(payload.visibility, 'private') || 'private';
   const now = new Date();
 
+  // Tạo trực tiếp ở trạng thái published với mẫu thu phí chưa mua -> chặn
+  // (draft thì cho phép, cổng thanh toán nằm ở bước xuất bản).
+  if (status === 'published') {
+    await assertCanPublishPremiumTemplate({
+      actor: owner,
+      template,
+      invitationIsPremium: Boolean(template?.is_premium),
+    });
+  }
+
   const designData =
     payload.design_data !== undefined
       ? payload.design_data
@@ -815,6 +877,38 @@ export const createInvitation = async (payload = {}, actor) => {
 export const updateInvitation = async (identifier, payload = {}, actor) => {
   const invitation = await findInvitationByIdentifier(identifier);
   ensureWriteAccess(invitation, actor);
+
+  // Cổng thanh toán mẫu thu phí: chỉ chặn khi chuyển sang published
+  // (hoặc đang published mà đổi sang mẫu thu phí khác), không chặn
+  // các lần lưu nháp / sửa thiệp đã publish từ trước.
+  const nextStatusForGate =
+    payload.status !== undefined
+      ? normalizeStatus(payload.status, invitation.status) || invitation.status
+      : invitation.status;
+  const enteringPublished =
+    nextStatusForGate === 'published' && invitation.status !== 'published';
+  const switchingTemplateWhilePublished =
+    invitation.status === 'published' &&
+    payload.template_id !== undefined &&
+    payload.template_id !== null &&
+    payload.template_id !== '' &&
+    String(payload.template_id) !== String(invitation.template_id);
+  if (enteringPublished || switchingTemplateWhilePublished) {
+    const gateTemplate =
+      payload.template_id !== undefined &&
+      payload.template_id !== null &&
+      payload.template_id !== ''
+        ? await findTemplateByIdentifier(payload.template_id)
+        : invitation.template ||
+          (invitation.template_id
+            ? await Template.findByPk(invitation.template_id)
+            : null);
+    await assertCanPublishPremiumTemplate({
+      actor,
+      template: gateTemplate,
+      invitationIsPremium: Boolean(invitation.is_premium),
+    });
+  }
 
   const data = {};
 
