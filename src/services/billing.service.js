@@ -428,10 +428,15 @@ const buildVietQrUrl = ({ bankCode, accountNumber, accountName, amount, transfer
   return `https://img.vietqr.io/image/${encodeURIComponent(bankCode || '')}-${encodeURIComponent(account)}-compact2.jpg?${params.toString()}`;
 };
 
+const SEPAY_TRANSFER_CONTENT_PREFIX = 'SEVQR';
+
+const formatTransferContent = (code) =>
+  `${SEPAY_TRANSFER_CONTENT_PREFIX} ${env.payment.transferPrefix} ${code}`;
+
 const getBankInfo = (order = null, amount = 0) => {
   const transferContent = order
-    ? `${env.payment.transferPrefix} ${order.order_code}`
-    : `${env.payment.transferPrefix} NAPVI`;
+    ? formatTransferContent(order.order_code)
+    : formatTransferContent('NAPVI');
   const bankCode = env.payment.sepay.bankCode;
   const accountNumber = env.payment.sepay.bankAccount;
   const accountName = env.payment.sepay.accountName;
@@ -456,10 +461,11 @@ const getBankInfo = (order = null, amount = 0) => {
 };
 
 // Trích các ứng viên order_code từ nội dung chuyển khoản (kể cả khi ngân
-// hàng bỏ dấu cách: "NHATHIEPONLINE DH2026..." -> "NHATHIEPONLINEDH2026...").
+// hàng bỏ dấu cách: "SEVQR NHATHIEPONLINE DH2026..." -> "SEVQRNHATHIEPONLINEDH2026...").
 const extractOrderCodeCandidates = (text) => {
   const raw = String(text || '').toUpperCase();
   const prefixes = [
+    SEPAY_TRANSFER_CONTENT_PREFIX,
     env.payment.transferPrefix,
     env.payment.sepay.paymentPrefix,
   ]
@@ -475,24 +481,31 @@ const extractOrderCodeCandidates = (text) => {
     candidates.push(code);
   };
 
-  for (const token of raw.match(/[A-Z0-9]+/g) || []) {
-    push(token);
-    for (const prefix of prefixes) {
-      if (token.startsWith(prefix) && token.length > prefix.length) {
-        push(token.slice(prefix.length));
+  // Lột lần lượt mọi prefix đầu chuỗi (SEVQR -> NHATHIEPONLINE -> DH...),
+  // mỗi kết quả trung gian đều là ứng viên để tra cứu.
+  const pushStripped = (value) => {
+    let current = String(value || '');
+    push(current);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const prefix of prefixes) {
+        if (current.startsWith(prefix) && current.length > prefix.length) {
+          current = current.slice(prefix.length);
+          push(current);
+          changed = true;
+          break;
+        }
       }
     }
+  };
+
+  for (const token of raw.match(/[A-Z0-9]+/g) || []) {
+    pushStripped(token);
   }
 
   const merged = raw.replace(/[^A-Z0-9]/g, '');
-  if (merged) {
-    push(merged);
-    for (const prefix of prefixes) {
-      if (merged.startsWith(prefix) && merged.length > prefix.length) {
-        push(merged.slice(prefix.length));
-      }
-    }
-  }
+  if (merged) pushStripped(merged);
 
   return candidates;
 };
@@ -946,7 +959,7 @@ export const getPaymentStatus = async (query = {}, actor = null) => {
     currency: latestPayment?.currency || order?.currency || 'VND',
     transfer_content:
       latestPayment?.transfer_content ||
-      (order ? `${env.payment.transferPrefix} ${order.order_code}` : null),
+      (order ? formatTransferContent(order.order_code) : null),
   };
   bank.vietqr_url = buildVietQrUrl({
     bankCode: bank.bank_code,
@@ -1482,7 +1495,7 @@ export const handleSePayWebhook = async (payload = {}) => {
           bank_name: env.payment.sepay.bankName,
           account_number: normalizeAccountDigits(payload.accountNumber) || env.payment.sepay.bankAccount,
           account_name: env.payment.sepay.accountName,
-          transfer_content: `${env.payment.transferPrefix} ${order.order_code}`,
+          transfer_content: formatTransferContent(order.order_code),
           metadata: serializeJson(sepayMetadata),
         },
         { transaction },
@@ -1521,7 +1534,7 @@ export const depositWallet = async (payload = {}, actor = null) => {
 
   const paymentCode = await generateUniqueCode(Payment, 'payment_code', 'PAY');
   const bank = getBankInfo(null, amount);
-  bank.transfer_content = `${env.payment.transferPrefix} ${paymentCode}`;
+  bank.transfer_content = formatTransferContent(paymentCode);
 
   const payment = await Payment.create({
     payment_code: paymentCode,

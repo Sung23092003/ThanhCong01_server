@@ -81,7 +81,7 @@ const sepayPayload = (order, overrides = {}) => ({
   transactionDate: '2026-12-15 10:00:00',
   accountNumber: '1234567890',
   code: order.order_code,
-  content: `NHATHIEPONLINE ${order.order_code}`,
+  content: `SEVQR NHATHIEPONLINE ${order.order_code}`,
   transferType: 'in',
   transferAmount: Number(order.total_amount),
   referenceCode: `SEPAYREF-${order.order_code}`,
@@ -257,7 +257,7 @@ test('nội dung dính liền không dấu cách vẫn khớp mã đầy đủ',
   const token = await loginAdmin();
   const order = await makeOrder(token);
   const res = await sendWebhook(
-    sepayPayload(order, { content: `NHATHIEPONLINE${order.order_code}` }),
+    sepayPayload(order, { content: `SEVQRNHATHIEPONLINE${order.order_code}` }),
   );
   assert.equal(res.status, 200);
   assert.equal(res.body.processed, true, JSON.stringify(res.body));
