@@ -1,8 +1,17 @@
 import crypto from 'node:crypto';
+import { existsSync } from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { Op } from 'sequelize';
 import env from '../config/env.js';
+import {
+  buildR2PublicUrl,
+  copyObjectInR2,
+  deleteObjectFromR2,
+  deleteObjectsFromR2,
+  isR2Enabled,
+  putObjectToR2,
+} from '../config/r2.js';
 import MediaFile from '../models/mediaFile.model.js';
 import {
   conflict,
@@ -38,12 +47,22 @@ const resolveActorMaxStorage = (actor) => {
 };
 
 // Tổng dung lượng đã dùng của actor (tính từ MediaFile).
+// Chỉ tính file uploaded + file pending còn hạn (pending hết hạn không tính),
+// attribute đúng tên model là `size` (trước đây đọc `file_size` nên luôn ra 0).
 const getActorUsedBytes = async (actor) => {
   try {
     const where = {};
-    if (!isAdminActor(actor) && actor?.uuid) where.uploaded_by_uuid = actor.uuid;
-    const rows = await MediaFile.findAll({ where, attributes: ['file_size'] });
-    return rows.reduce((sum, row) => sum + (Number(row.file_size) || 0), 0);
+    if (actor?.uuid) where.uploaded_by_uuid = actor.uuid;
+    where[Op.and] = [
+      {
+        [Op.or]: [
+          { status: 'uploaded' },
+          { status: 'pending', upload_expires_at: { [Op.gt]: new Date() } },
+        ],
+      },
+    ];
+    const rows = await MediaFile.findAll({ where, attributes: ['size', 'status'] });
+    return rows.reduce((sum, row) => sum + (Number(row.get('size')) || 0), 0);
   } catch (_) {
     return 0;
   }
@@ -89,9 +108,24 @@ const ensureSafeAbsolutePath = (relativePath) => {
 };
 
 const ensureDefaultFolders = async () => {
+  // R2 mode: thư mục là virtual (prefix của key), không tạo thư mục local.
+  if (isR2Enabled()) return;
   await fsp.mkdir(path.join(UPLOADS_ROOT, DEFAULT_FOLDER), { recursive: true });
   await fsp.mkdir(path.join(UPLOADS_ROOT, 'music'), { recursive: true });
 };
+
+// Phân biệt file cũ (còn trên VPS) với file mới (chỉ có trên R2) mà không
+// đổi schema: file cũ tồn tại thật dưới uploads/ -> giữ URL /uploads cũ;
+// file không có trên đĩa khi R2 bật -> coi như nằm trên R2.
+const hasLocalFile = (fileKey) => {
+  try {
+    return existsSync(ensureSafeAbsolutePath(fileKey));
+  } catch {
+    return false;
+  }
+};
+
+const isR2File = (fileKey) => isR2Enabled() && !hasLocalFile(fileKey);
 
 const getBaseUrl = (req) => {
   const host = req?.get?.('host');
@@ -99,12 +133,15 @@ const getBaseUrl = (req) => {
   return (host ? `${protocol}://${host}` : env.appUrl).replace(/\/+$/, '');
 };
 
-const buildPublicUrl = (req, fileKey) => {
-  const encoded = String(fileKey)
+const encodeFileKey = (fileKey) =>
+  String(fileKey)
     .split('/')
     .map((segment) => encodeURIComponent(segment))
     .join('/');
-  return `${getBaseUrl(req)}${env.uploads.urlPrefix}/${encoded}`;
+
+const buildPublicUrl = (req, fileKey) => {
+  if (isR2File(fileKey)) return buildR2PublicUrl(fileKey);
+  return `${getBaseUrl(req)}${env.uploads.urlPrefix}/${encodeFileKey(fileKey)}`;
 };
 
 const serializeMediaFile = (file, req) => {
@@ -130,7 +167,9 @@ const serializeMediaFile = (file, req) => {
     status: plain.status,
     url,
     final_url: url,
-    url_path: `${env.uploads.urlPrefix}/${fileKey}`,
+    url_path: isR2File(fileKey)
+      ? `/${encodeFileKey(fileKey)}`
+      : `${env.uploads.urlPrefix}/${fileKey}`,
     uploaded_by_uuid: plain.uploaded_by_uuid,
     uploaded_at: plain.uploaded_at ?? null,
     created_at: plain.created_at ?? plain.createdAt ?? null,
@@ -211,9 +250,22 @@ export const receiveUpload = async (token, buffer, headers, req) => {
   if (!buffer || !buffer.length) throw validationError('file.empty');
   if (buffer.length > env.uploads.maxBytes) throw validationError('file.too.large');
 
-  const absolute = ensureSafeAbsolutePath(file.file_key);
-  await fsp.mkdir(path.dirname(absolute), { recursive: true });
-  await fsp.writeFile(absolute, buffer);
+  const contentType = headers?.['content-type'] || null;
+
+  if (isR2Enabled()) {
+    // Upload lên R2 trước; nếu thất bại thì KHÔNG đánh dấu uploaded,
+    // bản ghi giữ nguyên pending + token để client thử lại tới khi hết hạn.
+    try {
+      await putObjectToR2(file.file_key, buffer, contentType);
+    } catch (error) {
+      console.error('R2 put object failed for key:', file.file_key, error?.message || error);
+      throw error;
+    }
+  } else {
+    const absolute = ensureSafeAbsolutePath(file.file_key);
+    await fsp.mkdir(path.dirname(absolute), { recursive: true });
+    await fsp.writeFile(absolute, buffer);
+  }
 
   await file.update({
     status: 'uploaded',
@@ -278,6 +330,34 @@ export const listFolders = async (parent = '') => {
   await ensureDefaultFolders();
 
   const parentPath = normalizeRelativePath(parent, '');
+
+  if (isR2Enabled()) {
+    // R2 không có thư mục thật: suy ra từ cột folder của MediaFile
+    // (kèm thư mục gốc mặc định wedding/music như local mode cho parity).
+    const rows = await MediaFile.findAll({
+      attributes: ['folder'],
+      where: { status: 'uploaded' },
+    });
+    const allPaths = new Set([DEFAULT_FOLDER, 'music']);
+    for (const row of rows) {
+      const parts = normalizeRelativePath(row.get('folder'), '')
+        .split('/')
+        .filter(Boolean);
+      for (let i = 1; i <= parts.length; i += 1) {
+        allPaths.add(parts.slice(0, i).join('/'));
+      }
+    }
+    return [...allPaths]
+      .filter((folderPath) => {
+        if (!parentPath) return !folderPath.includes('/');
+        return (
+          folderPath.startsWith(`${parentPath}/`) &&
+          !folderPath.slice(parentPath.length + 1).includes('/')
+        );
+      })
+      .map((relative) => ({ name: relative, path: relative, folder: relative }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
   const absolute = parentPath ? ensureSafeAbsolutePath(parentPath) : UPLOADS_ROOT;
 
   let entries = [];
@@ -305,6 +385,22 @@ export const createFolder = async (folder) => {
   const normalized = normalizeRelativePath(folder, '');
   if (!normalized) throw validationError('folder.required');
 
+  if (isR2Enabled()) {
+    // Thư mục trên R2 là virtual (prefix). Chỉ kiểm tra trùng như local mode;
+    // thư mục sẽ xuất hiện trong listFolders sau khi có file đầu tiên bên trong.
+    const existing = await MediaFile.findOne({
+      where: {
+        [Op.or]: [
+          { folder: normalized },
+          { folder: { [Op.like]: `${normalized}/%` } },
+        ],
+      },
+      attributes: ['id'],
+    });
+    if (existing) throw conflict('folder.already.exists');
+    return { name: normalized, path: normalized, folder: normalized };
+  }
+
   const absolute = ensureSafeAbsolutePath(normalized);
   await fsp.mkdir(absolute, { recursive: true });
   return { name: normalized, path: normalized, folder: normalized };
@@ -320,6 +416,63 @@ export const renameFolder = async (oldFolder, newFolder) => {
   }
   if (target.startsWith(`${source}/`)) {
     throw validationError('folder.invalid.target');
+  }
+
+  if (isR2Enabled()) {
+    const scopedWhere = {
+      [Op.or]: [{ folder: source }, { folder: { [Op.like]: `${source}/%` } }],
+    };
+    const scopedFiles = await MediaFile.findAll({ where: scopedWhere });
+
+    if (scopedFiles.length > 0) {
+      const targetExists =
+        (await MediaFile.findOne({
+          where: {
+            [Op.or]: [
+              { folder: target },
+              { folder: { [Op.like]: `${target}/%` } },
+            ],
+          },
+          attributes: ['id'],
+        })) !== null;
+      if (targetExists) throw conflict('folder.already.exists');
+      try {
+        await fsp.access(ensureSafeAbsolutePath(target));
+        throw conflict('folder.already.exists');
+      } catch (error) {
+        if (error?.name === 'AppError') throw error;
+      }
+
+      for (const file of scopedFiles) {
+        const oldFolderPath = String(file.folder || '');
+        const nextFolder =
+          oldFolderPath === source
+            ? target
+            : `${target}${oldFolderPath.slice(source.length)}`;
+        const oldKey = String(file.file_key || '');
+        const nextKey = oldKey.startsWith(`${source}/`)
+          ? `${target}${oldKey.slice(source.length)}`
+          : oldKey;
+
+        if (hasLocalFile(oldKey)) {
+          const nextAbsolute = ensureSafeAbsolutePath(nextKey);
+          await fsp.mkdir(path.dirname(nextAbsolute), { recursive: true });
+          await fsp.rename(ensureSafeAbsolutePath(oldKey), nextAbsolute);
+        } else {
+          await copyObjectInR2(oldKey, nextKey);
+          await deleteObjectFromR2(oldKey);
+        }
+        await file.update({ folder: nextFolder, file_key: nextKey });
+      }
+
+      await fsp
+        .rm(ensureSafeAbsolutePath(source), { recursive: true, force: true })
+        .catch(() => {});
+
+      return { name: target, path: target, folder: target };
+    }
+    // Không có row nào: rơi xuống local logic bên dưới (thư mục local rỗng
+    // hoặc không tồn tại -> notFound như cũ).
   }
 
   const sourceAbsolute = ensureSafeAbsolutePath(source);
@@ -370,6 +523,47 @@ export const deleteFolder = async (folder) => {
   const normalized = normalizeRelativePath(folder, '');
   if (!normalized) throw validationError('folder.required');
 
+  if (isR2Enabled()) {
+    const scopedWhere = {
+      [Op.or]: [
+        { folder: normalized },
+        { folder: { [Op.like]: `${normalized}/%` } },
+      ],
+    };
+    const scopedFiles = await MediaFile.findAll({
+      where: scopedWhere,
+      attributes: ['file_key'],
+    });
+
+    const r2Keys = [];
+    const localKeys = [];
+    for (const row of scopedFiles) {
+      const key = String(row.get('file_key') || '');
+      if (!key) continue;
+      if (hasLocalFile(key)) localKeys.push(key);
+      else r2Keys.push(key);
+    }
+
+    // Xóa R2 trước: nếu thất bại thì ném lỗi, giữ nguyên metadata
+    // và file local (người dùng thử lại được, không thất lạc file).
+    if (r2Keys.length) await deleteObjectsFromR2(r2Keys);
+
+    for (const key of localKeys) {
+      try {
+        await fsp.unlink(ensureSafeAbsolutePath(key));
+      } catch (error) {
+        if (error?.code !== 'ENOENT') throw error;
+      }
+    }
+
+    await MediaFile.destroy({ where: scopedWhere });
+    await fsp
+      .rm(ensureSafeAbsolutePath(normalized), { recursive: true, force: true })
+      .catch(() => {});
+
+    return { deleted: true, folder: normalized };
+  }
+
   const absolute = ensureSafeAbsolutePath(normalized);
   await fsp.rm(absolute, { recursive: true, force: true });
 
@@ -387,12 +581,23 @@ export const deleteFolder = async (folder) => {
 
 export const deleteFile = async (fileKey, actor) => {
   const file = await getFileRow(fileKey, actor);
-  const absolute = ensureSafeAbsolutePath(file.file_key);
 
-  try {
-    await fsp.unlink(absolute);
-  } catch (error) {
-    if (error?.code !== 'ENOENT') throw error;
+  if (isR2File(file.file_key)) {
+    // Xóa object R2 trước; thất bại thì giữ nguyên metadata để thử lại,
+    // không xóa row khiến object bị thất lạc không truy vết được.
+    try {
+      await deleteObjectFromR2(file.file_key);
+    } catch (error) {
+      console.error('R2 delete object failed for key:', file.file_key, error?.message || error);
+      throw error;
+    }
+  } else {
+    const absolute = ensureSafeAbsolutePath(file.file_key);
+    try {
+      await fsp.unlink(absolute);
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
   }
 
   await file.destroy();

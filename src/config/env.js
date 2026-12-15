@@ -23,6 +23,45 @@ const uploadsAbsoluteDir = path.isAbsolute(uploadsDir)
   ? uploadsDir
   : path.resolve(SERVER_ROOT, uploadsDir);
 
+// ── Cloudflare R2 (S3-compatible) ───────────────────────────────────────────
+// Không đặt bất kỳ R2_* nào -> local storage như cũ (dev/test).
+// Đặt một phần -> lỗi khởi động rõ ràng, không chạy với cấu hình storage dở dang.
+const r2AccountId = (process.env.R2_ACCOUNT_ID || '').trim();
+const r2EndpointInput = (process.env.R2_ENDPOINT || '').trim().replace(/\/+$/, '');
+const r2AccessKeyId = (process.env.R2_ACCESS_KEY_ID || '').trim();
+const r2SecretAccessKey = process.env.R2_SECRET_ACCESS_KEY || '';
+const r2BucketEnv = (process.env.R2_BUCKET_NAME || '').trim();
+const r2Bucket = r2BucketEnv || 'nha-thiep-online';
+const r2PublicUrl = (process.env.R2_PUBLIC_URL || '').trim().replace(/\/+$/, '');
+const r2Region = (process.env.R2_REGION || 'auto').trim() || 'auto';
+const r2Endpoint =
+  r2EndpointInput ||
+  (r2AccountId ? `https://${r2AccountId}.r2.cloudflarestorage.com` : '');
+// Chỉ các biến định danh kết nối mới kích hoạt R2; R2_BUCKET_NAME/R2_REGION
+// có giá trị mặc định vô hại nên không tính (để template trong .env trống
+// vẫn chạy local bình thường cho tới khi điền key).
+const r2Requested = Boolean(
+  r2AccountId ||
+    r2EndpointInput ||
+    r2AccessKeyId ||
+    r2SecretAccessKey.trim() ||
+    r2PublicUrl,
+);
+
+if (r2Requested) {
+  const missing = [];
+  if (!r2Endpoint) missing.push('R2_ENDPOINT hoặc R2_ACCOUNT_ID');
+  if (!r2AccessKeyId) missing.push('R2_ACCESS_KEY_ID');
+  if (!r2SecretAccessKey.trim()) missing.push('R2_SECRET_ACCESS_KEY');
+  if (!r2PublicUrl) missing.push('R2_PUBLIC_URL');
+  if (missing.length > 0) {
+    throw new Error(
+      `Thiếu cấu hình Cloudflare R2: ${missing.join(', ')}. ` +
+        'Bổ sung đầy đủ các biến R2_* hoặc xóa toàn bộ để dùng local storage.',
+    );
+  }
+}
+
 const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
   isProduction,
@@ -75,6 +114,22 @@ const env = {
     absoluteDir: uploadsAbsoluteDir,
     maxBytes: toInt(process.env.UPLOAD_MAX_BYTES, 25 * 1024 * 1024),
     urlPrefix: '/uploads',
+  },
+
+  // driver: 'r2' khi cấu hình R2 đầy đủ, ngược lại giữ local storage.
+  // File cũ trên VPS vẫn được phục vụ qua /uploads như trước.
+  storage: {
+    driver: r2Requested ? 'r2' : 'local',
+    r2: {
+      enabled: r2Requested,
+      accountId: r2AccountId,
+      endpoint: r2Endpoint,
+      bucket: r2Bucket,
+      publicUrl: r2PublicUrl,
+      region: r2Region,
+      accessKeyId: r2AccessKeyId,
+      secretAccessKey: r2SecretAccessKey,
+    },
   },
 
   invitation: {
