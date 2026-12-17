@@ -20,7 +20,7 @@ export const listTemplates = async (req, res) => {
 };
 
 export const getTemplate = async (req, res) => {
-  const template = await templateService.getTemplate(req.params.id);
+  const template = await templateService.getTemplate(req.params.id, { user: req.user });
   return res.status(200).json({
     code: 200,
     status: true,

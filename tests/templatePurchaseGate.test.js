@@ -201,3 +201,42 @@ test('mẫu miễn phí publish bình thường', async () => {
   const publish = await publishInvitation(userToken, created.body.data.uuid);
   assert.equal(publish.status, 200, JSON.stringify(publish.body));
 });
+
+test('list/detail trả is_purchased + has_access theo người dùng hiện tại', async () => {
+  // userToken đã trả tiền premiumTemplate ở test trước đó.
+  const paidList = await request(app)
+    .get(`/api/v1/wedding/templates?slug=${premiumTemplate.slug}`)
+    .set('Authorization', userToken);
+  assert.equal(paidList.status, 200, JSON.stringify(paidList.body));
+  assert.equal(paidList.body.data[0].is_purchased, true);
+  assert.equal(paidList.body.data[0].has_access, true);
+
+  const paidDetail = await request(app)
+    .get(`/api/v1/wedding/templates/${premiumTemplate.id}`)
+    .set('Authorization', userToken);
+  assert.equal(paidDetail.status, 200, JSON.stringify(paidDetail.body));
+  assert.equal(paidDetail.body.data.is_purchased, true);
+  assert.equal(paidDetail.body.data.has_access, true);
+
+  // Ẩn danh: chưa mua.
+  const anonList = await request(app).get(
+    `/api/v1/wedding/templates?slug=${premiumTemplate.slug}`,
+  );
+  assert.equal(anonList.body.data[0].is_purchased, false);
+  assert.equal(anonList.body.data[0].has_access, false);
+
+  // User khác chưa mua.
+  const other = await registerUser('gate-unpaid@test.local');
+  const unpaidList = await request(app)
+    .get(`/api/v1/wedding/templates?slug=${premiumTemplate.slug}`)
+    .set('Authorization', other.token);
+  assert.equal(unpaidList.body.data[0].is_purchased, false);
+  assert.equal(unpaidList.body.data[0].has_access, false);
+
+  // Chủ mẫu: has_access true dù is_purchased false.
+  const ownedList = await request(app)
+    .get(`/api/v1/wedding/templates?slug=${ownedPremiumTemplate.slug}`)
+    .set('Authorization', userToken);
+  assert.equal(ownedList.body.data[0].is_owner, true);
+  assert.equal(ownedList.body.data[0].has_access, true);
+});

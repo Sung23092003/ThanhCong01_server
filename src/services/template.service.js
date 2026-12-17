@@ -2,6 +2,7 @@ import { Op } from 'sequelize';
 import Category from '../models/category.model.js';
 import Template from '../models/template.model.js';
 import TemplateFavorite from '../models/templateFavorite.model.js';
+import Order from '../models/order.model.js';
 import { notFound, validationError } from '../utils/errors.js';
 import { buildRangePagination, resolveRange } from '../utils/pagination.js';
 import { slugify } from '../utils/slug.js';
@@ -76,14 +77,62 @@ const parseIdList = (value) => {
   return ids.length ? ids : null;
 };
 
+const getUserRoleSlugs = (user) =>
+  (Array.isArray(user?.roles) ? user.roles : [])
+    .map((role) => (typeof role === 'string' ? role : role?.slug))
+    .filter(Boolean)
+    .map((slug) => String(slug).toLowerCase());
+
+const isAdminLikeUser = (user) =>
+  getUserRoleSlugs(user).some((slug) =>
+    ['admin', 'super-admin', 'super_admin'].includes(slug),
+  );
+
+const paidOrderClausesForUser = (user) => {
+  const userClauses = [];
+  if (user?.id) userClauses.push({ user_id: user.id });
+  if (user?.uuid) userClauses.push({ user_uuid: user.uuid });
+  if (!userClauses.length) return null;
+  return [
+    { status: { [Op.notIn]: ['refunded', 'cancelled', 'failed'] } },
+    { [Op.or]: [{ status: 'paid' }, { payment_status: 'paid' }] },
+    { [Op.or]: userClauses },
+  ];
+};
+
+const getPurchasedTemplateIdSet = async (user, templateIds = []) => {
+  const clauses = paidOrderClausesForUser(user);
+  const ids = [...new Set((templateIds || []).filter(Boolean))];
+  if (!clauses || !ids.length) return new Set();
+
+  const rows = await Order.findAll({
+    where: { template_id: { [Op.in]: ids }, [Op.and]: clauses },
+    attributes: ['template_id'],
+  });
+  return new Set(rows.map((row) => row.get('template_id')));
+};
+
 const serializeTemplate = (template, options = {}) => {
-  const { includeContent = true, isFavorite = false } = options;
+  const {
+    includeContent = true,
+    isFavorite = false,
+    isPurchased = false,
+    userUuid = null,
+    isAdmin = false,
+  } = options;
   const plain = typeof template?.get === 'function' ? template.get({ plain: true }) : template;
   if (!plain) return null;
 
   const category = plain.category || null;
   const status = plain.status || (plain.is_active ? 'active' : 'inactive');
   const designData = includeContent ? safeJsonParse(plain.design_data, null) : undefined;
+  const price = Number(plain.price || 0);
+  const premium = Boolean(plain.is_premium);
+  const isOwner = Boolean(
+    userUuid && plain.created_by_uuid && String(plain.created_by_uuid) === String(userUuid),
+  );
+  const hasAccess =
+    !premium || price <= 0 || Boolean(isPurchased) || isOwner || Boolean(isAdmin);
 
   return {
     id: plain.id,
@@ -103,9 +152,12 @@ const serializeTemplate = (template, options = {}) => {
     thumbnail_url: plain.thumbnail_url || '',
     preview_url: plain.preview_url || '',
     template_type: plain.template_type || 'html',
-    price: Number(plain.price || 0),
-    is_premium: Boolean(plain.is_premium),
-    isPremium: Boolean(plain.is_premium),
+    price,
+    is_premium: premium,
+    isPremium: premium,
+    is_purchased: Boolean(isPurchased),
+    is_owner: isOwner,
+    has_access: hasAccess,
     is_editable: Boolean(plain.is_editable),
     is_featured: Boolean(plain.is_featured),
     isFeatured: Boolean(plain.is_featured),
@@ -310,12 +362,20 @@ export const listTemplates = async (query = {}, options = {}) => {
   const { rows, count } = await Template.findAndCountAll(findOptions);
 
   const favoriteIds = user?.id ? new Set(await getFavoriteIds(user.id)) : new Set();
+  const purchasedIds = await getPurchasedTemplateIdSet(
+    user,
+    rows.map((row) => row.id),
+  );
+  const userIsAdmin = isAdminLikeUser(user);
 
   return {
     templates: rows.map((row) =>
       serializeTemplate(row, {
         includeContent,
         isFavorite: favoriteIds.has(row.id),
+        isPurchased: purchasedIds.has(row.id),
+        userUuid: user?.uuid || null,
+        isAdmin: userIsAdmin,
       }),
     ),
     pagination: buildRangePagination({
@@ -331,7 +391,16 @@ export const listTemplates = async (query = {}, options = {}) => {
 export const getTemplate = async (identifier, options = {}) => {
   const template = await findTemplateRecord(identifier, options);
   if (!template) throw notFound('template.not.found');
-  return serializeTemplate(template, { includeContent: true });
+
+  const user = options.user || null;
+  const purchasedIds = await getPurchasedTemplateIdSet(user, [template.id]);
+
+  return serializeTemplate(template, {
+    includeContent: true,
+    isPurchased: purchasedIds.has(template.id),
+    userUuid: user?.uuid || null,
+    isAdmin: isAdminLikeUser(user),
+  });
 };
 
 export const createTemplate = async (payload = {}, actor = null) => {
