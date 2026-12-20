@@ -317,7 +317,7 @@ Hỗ trợ: `page`, `limit` (tối đa 200), `search`/`keyword`, `status` (`acti
 ```json
 {
   "user_name": "staff",
-  "email": "staff@hiweb.vn",
+  "email": "staff@nhathieponline.com",
   "password": "Staff@123456",
   "first_name": "Staff",
   "last_name": "Member",
@@ -848,7 +848,7 @@ Tạo payment `wallet_deposit` trạng thái `pending`, trả thông tin chuyể
   "company_name": "Công ty Nhà Thiệp Online",
   "tax_code": "0101234567",
   "address": "Hà Nội",
-  "email": "billing@hiweb.vn",
+  "email": "billing@nhathieponline.com",
   "phone": "0901234567",
   "is_default": true
 }

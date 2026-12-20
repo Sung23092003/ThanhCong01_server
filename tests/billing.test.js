@@ -221,7 +221,7 @@ test('wallet deposit, orders, payments and invoices work end-to-end', async () =
       company_name: 'Công ty Nhà Thiệp Online',
       tax_code: '0101234567',
       address: 'Hà Nội',
-      email: 'billing@hiweb.vn',
+      email: 'billing@nhathieponline.com',
       phone: '0901234567',
       is_default: true,
     });

@@ -10,7 +10,7 @@ process.env.JWT_SECRET = 'test-access-secret';
 process.env.JWT_REFRESH_SECRET = 'test-refresh-secret';
 process.env.JWT_EXPIRES_IN = '1h';
 process.env.JWT_REFRESH_EXPIRES_IN = '30d';
-process.env.CORS_ORIGINS = 'http://localhost:3000,https://hiweb.vn';
+process.env.CORS_ORIGINS = 'http://localhost:3000,https://nhathieponline.com';
 process.env.FRONTEND_URL = 'http://localhost:3000';
 
 const { default: sequelize } = await import('../src/config/database.js');
@@ -32,7 +32,7 @@ test('CORS allows dynamic invitation subdomains', async () => {
 });
 
 test('CORS allows subdomains of configured production domains', async () => {
-  const origin = 'https://thiep-cuoi.hiweb.vn';
+  const origin = 'https://thiep-cuoi.nhathieponline.com';
   const response = await request(app)
     .get('/api/v1/health')
     .set('Origin', origin);
