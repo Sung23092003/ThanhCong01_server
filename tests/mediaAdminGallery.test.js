@@ -130,6 +130,23 @@ test('admin can list and delete a specific user album files', async () => {
   assert.equal(folders.status, 200);
   assert.ok(folders.body.data.some((entry) => entry.folder === folder));
 
+  // File trong album con: lọc theo folder là tiền tố toàn cây thư mục.
+  const childKey = await uploadAsUser(userToken, `${folder}/child`);
+  const subtree = await request(app)
+    .get(`/api/v1/system/listFiles?folder=${encodeURIComponent(folder)}&user_uuid=${userUuid}`)
+    .set('Authorization', adminToken);
+  assert.equal(subtree.status, 200);
+  assert.equal(subtree.body.data.length, 2);
+  assert.equal(subtree.body.pagination.total, 2);
+
+  // used_size trong profile được tính động từ MediaFile (2 file × 16 bytes).
+  const profile = await request(app)
+    .get('/api/v1/user/profile')
+    .set('Authorization', userToken);
+  assert.equal(profile.status, 200);
+  assert.equal(profile.body.used_size, 32);
+  assert.equal(profile.body.features.limits.used_size, 32);
+
   // Admin xóa file của user.
   const deleted = await request(app)
     .post('/api/v1/system/deleteFile')
@@ -138,8 +155,20 @@ test('admin can list and delete a specific user album files', async () => {
   assert.equal(deleted.status, 200);
   assert.equal(deleted.body.deleted, true);
 
+  const deletedChild = await request(app)
+    .post('/api/v1/system/deleteFile')
+    .set('Authorization', adminToken)
+    .send({ file_key: childKey });
+  assert.equal(deletedChild.status, 200);
+  assert.equal(deletedChild.body.deleted, true);
+
   const afterDelete = await request(app)
     .get(`/api/v1/system/listFiles?folder=${encodeURIComponent(folder)}&user_uuid=${userUuid}`)
     .set('Authorization', adminToken);
   assert.equal(afterDelete.body.data.length, 0);
+
+  const profileAfter = await request(app)
+    .get('/api/v1/user/profile')
+    .set('Authorization', userToken);
+  assert.equal(profileAfter.body.used_size, 0);
 });

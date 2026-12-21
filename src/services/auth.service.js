@@ -32,6 +32,7 @@ import {
   serializeUser,
 } from '../utils/serializers.js';
 import { loadUserWithRoles } from '../middlewares/auth.js';
+import { getUserStorageUsedBytes } from './media.service.js';
 
 const roleIncludes = [
   {
@@ -342,7 +343,8 @@ export const revokeAllUserTokens = async (userId) => {
 export const getProfile = async (uuid) => {
   const user = await loadUserWithRoles(uuid);
   if (!user) throw notFound('user.not.found');
-  return serializeProfile(user);
+  const usedSize = await getUserStorageUsedBytes(user.uuid);
+  return serializeProfile(user, { usedSize });
 };
 
 export const updateProfile = async (uuid, payload) => {
@@ -397,7 +399,8 @@ export const updateProfile = async (uuid, payload) => {
 
   await user.update(updateData);
   const fullUser = await loadUserWithRoles(uuid);
-  return serializeProfile(fullUser);
+  const usedSize = await getUserStorageUsedBytes(fullUser.uuid);
+  return serializeProfile(fullUser, { usedSize });
 };
 
 export const changePassword = async (uuid, payload) => {

@@ -68,6 +68,13 @@ const getActorUsedBytes = async (actor) => {
   }
 };
 
+// Dung lượng đã dùng của một user — nguồn sự thật để hiển thị "Đã sử dụng"
+// (thay cho bộ đếm used_size tĩnh trong features vốn không được cập nhật khi upload/xóa).
+export const getUserStorageUsedBytes = async (uuid) => {
+  if (!uuid) return 0;
+  return getActorUsedBytes({ uuid });
+};
+
 const normalizeRelativePath = (value, fallback = '') => {
   const raw = String(value ?? '').replace(/\\/g, '/').trim().replace(/^\/+|\/+$/g, '');
   if (!raw) return fallback;
@@ -298,12 +305,16 @@ export const confirmUpload = async (payload = {}, actor, req) => {
 export const listFiles = async (query = {}, actor, req) => {
   await ensureDefaultFolders();
 
-  const range = resolveRange(query, { defaultLimit: 20, maxLimit: 200 });
+  const range = resolveRange(query, { defaultLimit: 20, maxLimit: 1000 });
   const where = { status: 'uploaded' };
 
   const folderRaw = query.folder ?? query.path ?? '';
   const folder = folderRaw === '' ? '' : normalizeRelativePath(folderRaw, '');
-  if (folder) where.folder = folder;
+  // Lọc theo tiền tố thư mục: gồm cả file trong album con.
+  // Frontend xem 1 album sẽ tự lọc lại file trực tiếp thuộc folder đó.
+  if (folder) {
+    where[Op.or] = [{ folder }, { folder: { [Op.like]: `${folder}/%` } }];
+  }
 
   // Admin được lọc file theo từng người dùng (trang quản lý album trong admin);
   // user thường luôn bị giới hạn trong file của chính mình.

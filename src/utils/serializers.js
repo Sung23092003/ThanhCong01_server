@@ -123,7 +123,7 @@ export const serializeAuthPayload = (user, tokens, options = {}) => {
   };
 };
 
-export const serializeProfile = (user) => {
+export const serializeProfile = (user, options = {}) => {
   const roles = normalizeRoles(user.roles || []);
   const rolePermissions = getRolePermissions(user.roles || []);
   const userTypes = getUserTypes(user.roles || []);
@@ -132,6 +132,16 @@ export const serializeProfile = (user) => {
   const roleMaxStorage = resolveMaxStorage(roles);
   // Hạn mức theo role là nguồn sự thật cho tổng dung lượng.
   const effectiveMaxTotal = roleMaxStorage;
+  // Dung lượng đã dùng do caller tính động từ MediaFile (nếu có) thay cho
+  // bộ đếm tĩnh trong features.
+  const hasUsedSizeOverride =
+    options.usedSize !== undefined && Number.isFinite(Number(options.usedSize));
+  const usedSize = hasUsedSizeOverride
+    ? Number(options.usedSize)
+    : (features.limits?.used_size ?? 0);
+  const effectiveFeatures = hasUsedSizeOverride
+    ? { ...features, limits: { ...(features.limits || {}), used_size: usedSize } }
+    : features;
 
   return {
     code: 200,
@@ -148,11 +158,11 @@ export const serializeProfile = (user) => {
     roles,
     role_permissions: rolePermissions,
     user_types: userTypes,
-    features,
+    features: effectiveFeatures,
     max_storage: roleMaxStorage,
     max_file_size: features.limits?.max_file_size ?? DEFAULT_FEATURES.limits.max_file_size,
     max_total_size: effectiveMaxTotal,
-    used_size: features.limits?.used_size ?? 0,
+    used_size: usedSize,
   };
 };
 
