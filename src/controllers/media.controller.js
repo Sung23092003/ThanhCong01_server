@@ -57,6 +57,10 @@ export const listFiles = async (req, res) => {
 export const listFolders = async (req, res) => {
   const folders = await mediaService.listFolders(
     req.query.parent ?? req.query.folder ?? '',
+    {
+      actor: req.user,
+      userUuid: req.query.user_uuid || req.query.uploaded_by_uuid || '',
+    },
   );
 
   return res.status(200).json({

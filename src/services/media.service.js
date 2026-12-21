@@ -305,7 +305,11 @@ export const listFiles = async (query = {}, actor, req) => {
   const folder = folderRaw === '' ? '' : normalizeRelativePath(folderRaw, '');
   if (folder) where.folder = folder;
 
+  // Admin được lọc file theo từng người dùng (trang quản lý album trong admin);
+  // user thường luôn bị giới hạn trong file của chính mình.
+  const requestedUserUuid = String(query.user_uuid || query.uploaded_by_uuid || '').trim();
   if (!isAdminActor(actor)) where.uploaded_by_uuid = actor?.uuid || null;
+  else if (requestedUserUuid) where.uploaded_by_uuid = requestedUserUuid;
 
   const { rows, count } = await MediaFile.findAndCountAll({
     where,
@@ -326,19 +330,27 @@ export const listFiles = async (query = {}, actor, req) => {
   };
 };
 
-export const listFolders = async (parent = '') => {
+export const listFolders = async (parent = '', options = {}) => {
   await ensureDefaultFolders();
 
   const parentPath = normalizeRelativePath(parent, '');
 
-  if (isR2Enabled()) {
+  // Admin xem album của từng người dùng: suy ra thư mục từ file của user đó
+  // (áp dụng cho cả local mode, nơi thư mục vật lý dùng chung mọi user).
+  const requestedUserUuid = isAdminActor(options.actor)
+    ? String(options.userUuid || '').trim()
+    : '';
+
+  if (requestedUserUuid || isR2Enabled()) {
     // R2 không có thư mục thật: suy ra từ cột folder của MediaFile
     // (kèm thư mục gốc mặc định wedding/music như local mode cho parity).
+    const where = { status: 'uploaded' };
+    if (requestedUserUuid) where.uploaded_by_uuid = requestedUserUuid;
     const rows = await MediaFile.findAll({
       attributes: ['folder'],
-      where: { status: 'uploaded' },
+      where,
     });
-    const allPaths = new Set([DEFAULT_FOLDER, 'music']);
+    const allPaths = new Set(requestedUserUuid ? [] : [DEFAULT_FOLDER, 'music']);
     for (const row of rows) {
       const parts = normalizeRelativePath(row.get('folder'), '')
         .split('/')
